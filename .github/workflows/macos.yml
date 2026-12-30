@@ -1,0 +1,12 @@
+name: macOS
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: zsh ./test.sh
+      - run: zsh ./build.sh
+      - run: codesign --verify --strict EdgeSlide.app
