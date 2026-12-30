@@ -20,7 +20,7 @@ struct EdgeGesture {
     private var startTime = 0.0
     private var samples = 0
     private var guarded = true
-    static let typingDelay = 0.45
+    static let typingDelay = 0.30
 
     mutating func cancel() { phase = .blocked }
     private(set) var left = false
@@ -57,32 +57,40 @@ struct EdgeGesture {
             return nil
         }
         let dy = y-lastY
-        // Normalized coordinates have different physical scales. A slope of
-        // 0.09 corresponds to about 8.5 degrees on a 1.65:1 trackpad.
-        // Test both the full path and short segments, including after a turn.
-        let dx = abs(x-startX)
-        let segmentY = abs(y-referenceY)
-        let localDrift = abs(x-referenceX)
-        let tolerance = 0.004
-        let offAxisStart = phase == .waiting && dx > max(tolerance, abs(dy) * 0.09)
-        if dx > 0.014 || offAxisStart || localDrift > max(tolerance, segmentY * 0.09) {
-            phase = .blocked
-            return nil
-        }
-        if segmentY >= 0.035 {
-            referenceX = x
-            referenceY = y
-        }
         if phase == .waiting {
             samples += 1
-            if time - startTime > 0.85 {
+            let elapsed = time - startTime
+            let dx = abs(x-startX)
+            // Let the fingertip settle. Ambiguous starts wait for more travel
+            // without moving the control. Reject clear sideways intent early.
+            if elapsed > 0.85 || dx > max(0.016, abs(dy) * 0.18) {
                 phase = .blocked
                 return nil
             }
-            guard samples >= 3, time - startTime >= 0.075, abs(dy) >= 0.075 else { return nil }
+            guard samples >= 3, elapsed >= 0.035, abs(dy) >= 0.05,
+                  dx <= abs(dy) * 0.18 else { return nil }
+
             phase = .active
+            referenceX = x
+            referenceY = y
             lastY = y
-            return dy.sign == .minus ? -0.01 : 0.01
+            // Preserve a fast swipe's travel beyond the initial dead zone.
+            return dy - (dy < 0 ? -0.04 : 0.04)
+        }
+
+        // Check the direction over short sections of the stroke instead of
+        // accumulating small lateral deviations for the entire gesture.
+        let lateral = abs(x-referenceX)
+        let vertical = abs(y-referenceY)
+        if lateral > max(0.014, vertical * 0.24) {
+            phase = .blocked
+            return nil
+        }
+        // A single noisy frame may pause output but cannot end the stroke.
+        guard lateral <= max(0.008, vertical * 0.21) else { return nil }
+        if vertical >= 0.06 {
+            referenceX = x
+            referenceY = y
         }
         guard abs(dy) >= 0.002 else { return nil }
         lastY = y

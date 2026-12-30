@@ -163,7 +163,11 @@ final class Model: ObservableObject {
             }
             return
         }
-        guard let delta else { return }
+        guard let delta else {
+            // Complete the last throttled step even when the finger stops.
+            if pending != nil && ProcessInfo.processInfo.systemUptime - lastWrite >= 1.0/60 { flush() }
+            return
+        }
         if activeLeft == nil {
             target = gesture.left ? left : right
             guard target != .off else { return }

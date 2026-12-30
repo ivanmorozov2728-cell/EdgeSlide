@@ -13,7 +13,7 @@ private struct FingerOverlay: View {
             ZStack {
                 VStack(spacing:10) {
                     Image(systemName:"hand.draw").font(.system(size:32,weight:.light))
-                    Text("Ведите строго вверх или вниз").font(.headline)
+                    Text("Ведите вверх или вниз").font(.headline)
                     Text("Начните у края трекпада").font(.callout).foregroundStyle(.secondary)
                 }.opacity(preview.point == nil ? 0.85 : 0.18)
                 if let p = preview.point {
@@ -96,7 +96,7 @@ struct SettingsView: View {
                     Spacer()
                     Toggle("Защита при печати и от ладони",isOn:$model.protection)
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                }.help("Игнорировать касания ладонью и жесты в течение 0,45 с после печати")
+                }.help("Игнорировать касания ладонью и жесты в течение 0,3 с после печати")
                 Divider()
                 HStack {
                     Label("Виброотклик при изменении уровня",systemImage:"waveform")
