@@ -15,12 +15,14 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.1</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
-	<key>LSUIElement</key>
-	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>EdgeSlide изменяет позицию воспроизведения и громкость выбранного проигрывателя по вашим жестам.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Для регулировки громкости выбранного процесса EdgeSlide пропускает его звук через локальный регулятор. Аудио не сохраняется.</string>
 </dict>
 </plist>

@@ -32,4 +32,36 @@ int main(void) {
     t.majorAxis=25; t.minorAxis=6;
     receive(NULL,&t,1,0,0);
     assert(palm);
+
+    receive(NULL,NULL,0,0,0);
+    int baseline = calls;
+    configureEdges(100, 150, 80, 50);
+    t = (Touch){.state=4,.path=1,.x=.5,.y=.5};
+    for (int i=0;i<1000;i++) {
+        receive(NULL,&t,1,0,0);
+        t.x=.01; // Moving into an edge after touchdown must not activate it.
+        for(int j=0;j<20;j++) receive(NULL,&t,1,0,j);
+        receive(NULL,NULL,0,0,0);
+        t.x=.5;
+    }
+    assert(calls==baseline);
+    assert(latestContact()==current+1000);
+    float positions[][2]={{.09,.5},{.86,.5},{.5,.93},{.5,.04}};
+    for (int i=0;i<4;i++) {
+        t.x=positions[i][0]; t.y=positions[i][1];
+        receive(NULL,&t,1,0,0);
+        receive(NULL,NULL,0,0,0);
+    }
+    assert(calls==baseline+8);
+    configureEdges(0,0,0,0);
+    receive(NULL,&t,1,0,0);
+    configureEdges(UINT16_MAX,UINT16_MAX,UINT16_MAX,UINT16_MAX);
+    receive(NULL,&t,1,0,0);
+    receive(NULL,NULL,0,0,0);
+    assert(calls==baseline+8);
+    t.x=t.y=.5;
+    receive(NULL,&t,1,0,0);
+    configureEdges(0,0,0,0);
+    receive(NULL,NULL,0,0,0);
+    assert(calls==baseline+10);
 }

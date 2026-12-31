@@ -19,6 +19,31 @@ enum Levels {
     }
     static var volume: AudioObjectPropertyAddress { property(kAudioHardwareServiceDeviceProperty_VirtualMainVolume) }
     static var mute: AudioObjectPropertyAddress { property(kAudioDevicePropertyMute) }
+    static func external(_ id: AudioObjectID) -> Bool {
+        let key = property(kAudioDevicePropertyTransportType, output:false)
+        return read(id,key,UInt32(0)) != kAudioDeviceTransportTypeBuiltIn
+    }
+    static func volumeLevel(_ id: AudioObjectID) -> Double? {
+        guard id != 0, let value = read(id, volume, Float(0)), (0...1).contains(value) else { return nil }
+        return read(id,mute,UInt32(0)) == 1 ? 0 : Double(value)
+    }
+    static func writeVolume(_ request: VolumeGate.Write) -> Bool {
+        let id = request.device
+        guard id != 0, id == device else { return false }
+        var level = Float(request.value)
+        var address = volume
+        guard AudioObjectSetPropertyData(id,&address,0,nil,4,&level) == noErr else { return false }
+        if level > 0 && read(id,mute,UInt32(0)) == 1 {
+            // Never unmute a stale higher level while an accessory is still
+            // acknowledging an asynchronous volume change.
+            guard device == id, let actual = read(id,volume,Float(0)),
+                  actual <= level + 0.01 else { return false }
+            var off: UInt32 = 0
+            address = mute
+            return AudioObjectSetPropertyData(id,&address,0,nil,4,&off) == noErr
+        }
+        return true
+    }
     static var display: CGDirectDisplayID {
         NSScreen.screens.compactMap { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
             .first { CGDisplayIsBuiltin($0) != 0 } ?? CGMainDisplayID()
@@ -28,11 +53,9 @@ enum Levels {
         switch control {
         case .brightness:
             guard readLight(display, &v) == 0 else { return nil }
-        case .volume:
-            let d = device
-            guard let value = read(d, volume, Float(0)) else { return nil }
-            v = read(d, mute, UInt32(0)) == 1 ? 0 : value
-        case .off: return nil
+        case .volume: return volumeLevel(device)
+        case .keyboard: guard keyboardLevel(&v,0) != 0 else { return nil }
+        case .player, .seek, .off: return nil
         }
         return (0...1).contains(v) ? Double(v) : nil
     }
@@ -40,17 +63,9 @@ enum Levels {
         var v = Float(level)
         switch control {
         case .brightness: return writeLight(display, v) == 0
-        case .volume:
-            let d = device
-            var addr = volume
-            guard AudioObjectSetPropertyData(d, &addr, 0, nil, 4, &v) == noErr else { return false }
-            if v > 0 && read(d, mute, UInt32(0)) == 1 {
-                var off: UInt32 = 0
-                addr = mute
-                return AudioObjectSetPropertyData(d, &addr, 0, nil, 4, &off) == noErr
-            }
-            return true
-        case .off: return false
+        case .volume: return false // All device writes must go through VolumeGate.
+        case .keyboard: return keyboardLevel(&v,1) != 0
+        case .player, .seek, .off: return false
         }
     }
 }
@@ -59,6 +74,7 @@ enum Levels {
 final class SoundObserver {
     private var removals: [() -> Void] = []
     private(set) var needsPolling = false
+    var routeChanged: () -> Void = {}
     private let changed: () -> Void
     init(changed: @escaping () -> Void) { self.changed = changed }
 
@@ -79,6 +95,7 @@ final class SoundObserver {
         needsPolling = false
         let system = AudioObjectID(kAudioObjectSystemObject)
         listen(system, Levels.property(kAudioHardwarePropertyDefaultOutputDevice, output:false)) { [weak self] _,_ in
+            self?.routeChanged()
             self?.start()
             self?.changed()
         }

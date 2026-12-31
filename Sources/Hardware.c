@@ -47,7 +47,21 @@ static _Atomic(Frame) deliver;
 // A generation number keeps delayed main-queue decisions off newer touches.
 static _Atomic(uint64_t) ignored;
 static uint64_t sequence = 1;
-static int touching;
+static _Atomic(uint64_t) latest;
+uint64_t latestContact(void) { return latest; }
+static int touching, skipped;
+// Permille, rounded outward. Read all edges as a single snapshot at contact start.
+static _Atomic(uint64_t) edges = UINT64_MAX;
+void configureEdges(uint16_t left, uint16_t right, uint16_t top, uint16_t bottom) {
+    edges = left | ((uint64_t)right << 16) | ((uint64_t)top << 32) | ((uint64_t)bottom << 48);
+}
+static int outside(float x, float y) {
+    uint64_t e = edges;
+    if (e == UINT64_MAX) return 0; // Live preview
+    if (!e) return 1;
+    return x > (uint16_t)e/1000.f && 1-x > (uint16_t)(e>>16)/1000.f &&
+           1-y > (uint16_t)(e>>32)/1000.f && y > (uint16_t)(e>>48)/1000.f;
+}
 void ignoreContact(uint64_t token) { ignored = token; }
 static int receive(void *device, Touch *points, int n, double time, int frame) {
     Frame send = deliver;
@@ -67,11 +81,15 @@ static int receive(void *device, Touch *points, int n, double time, int frame) {
     if (!count) {
         if (!touching) return 0;
         touching = 0;
-        send(0,0,0,0,sequence,0);
+        if (!skipped) send(0,0,0,0,sequence,0);
         sequence++;
     } else {
-        touching = 1;
-        if (ignored != sequence) send(count,id,x/count,y/count,sequence,broad);
+        if (!touching) {
+            latest = sequence; // Includes contacts filtered out before Swift.
+            skipped = count == 1 ? outside(x,y) : edges != UINT64_MAX;
+            touching = 1;
+        }
+        if (!skipped && ignored != sequence) send(count,id,x/count,y/count,sequence,broad);
     }
     return 0;
 }
@@ -121,4 +139,17 @@ int readLight(uint32_t display,float *value) {
 int writeLight(uint32_t display,float value) {
     int (*set)(uint32_t,float)=displaySymbol("DisplayServicesSetBrightness");
     return set?set(display,value):-1;
+}
+
+int strongTick(void) {
+    return actuator && actuate(actuator,6,0,0,0) == 0;
+}
+
+// Dispatch to the macOS Now Playing session without reading media metadata.
+int sendPlaybackCommand(int pauseOnly) {
+    static void *lib;
+    if (!lib) lib=dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote",RTLD_LAZY);
+    if (!lib) return 0;
+    Boolean (*send)(int,CFDictionaryRef)=dlsym(lib,"MRMediaRemoteSendCommand");
+    return send && send(pauseOnly ? 1 : 2,NULL);
 }
