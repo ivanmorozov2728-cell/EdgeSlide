@@ -392,3 +392,22 @@ do {
     precondition(!clicks.suppress(.down,token:7,at:3.4))
     print("Both tap clicks, delayed release, cancellation, timeout and independent contacts passed")
 }
+
+do {
+    precondition(TapHaptic(saved:nil) == .normal)
+    precondition(TapHaptic(saved:"unknown") == .normal)
+    for mode in TapHaptic.allCases {
+        let saved = TapHaptic(saved:mode.rawValue)
+        precondition(saved == mode)
+        var pulses: [Bool] = []
+        saved.play(enabled:false) { pulses.append($0) }
+        precondition(pulses.isEmpty)
+        saved.play(enabled:true) { pulses.append($0) }
+        switch mode {
+        case .off: precondition(pulses.isEmpty)
+        case .normal: precondition(pulses == [false])
+        case .strong: precondition(pulses == [true])
+        }
+    }
+    print("Double-tap haptic selection, defaults, mute and single pulse passed")
+}

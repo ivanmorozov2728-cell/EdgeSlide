@@ -107,6 +107,27 @@ struct EdgeGesture {
     }
 }
 
+enum TapHaptic: String, CaseIterable {
+    case off, normal, strong
+
+    init(saved: String?) {
+        self = saved.flatMap(Self.init(rawValue:)) ?? .normal
+    }
+
+    var title: String {
+        switch self {
+        case .off: return "Выкл."
+        case .normal: return "Обычный"
+        case .strong: return "Усиленный"
+        }
+    }
+
+    func play(enabled: Bool, tick: (Bool) -> Void) {
+        guard enabled, self != .off else { return }
+        tick(self == .strong)
+    }
+}
+
 struct LevelTicks {
     private var previous: Int?
     mutating func changed(_ level: Double) -> Bool {

@@ -124,7 +124,16 @@ final class Model: ObservableObject {
         }
     }
     @AppStorage("protection") var protection = true
-    @AppStorage("haptics") var haptics = true
+    @Published var haptics = UserDefaults.standard.object(forKey:"haptics") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(haptics,forKey:"haptics") }
+    }
+    @Published var tapHaptic = TapHaptic(saved:UserDefaults.standard.string(forKey:"tapHaptic")) {
+        didSet { UserDefaults.standard.set(tapHaptic.rawValue,forKey:"tapHaptic") }
+    }
+    func playTapHaptic() {
+        tapHaptic.play(enabled:haptics,tick:previewTick)
+    }
+
     private var ticks = LevelTicks()
 
     func previewTick(_ strong: Bool = false) {
@@ -341,14 +350,14 @@ final class Model: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline:.now()+1.5,execute:reset)
     }
 
-    func playback(_ command: Shortcut) {
+    func playback(_ command: Shortcut, tickOnSuccess: Bool = true) {
         guard command == .pause || command == .play else { return }
         do {
             let pause = command == .pause
             if options.player != .automatic || sendPlaybackCommand(pause ? 1 : 0) == 0 {
                 _ = try options.player.send(.seek,delta:0,playback:command)
             }
-            if haptics { previewTick() }
+            if tickOnSuccess && haptics { previewTick() }
             feedback(pause ? "pause.fill" : "playpause.fill","")
         } catch {
             self.error = error.localizedDescription
@@ -356,7 +365,7 @@ final class Model: ObservableObject {
         }
     }
 
-    func screenshot() {
+    func screenshot(tickOnSuccess: Bool = true) {
         guard !capturing else { return }
         cancelStroke()
         glow.hide()
@@ -400,7 +409,7 @@ final class Model: ObservableObject {
                         }
                         if completed && delivered {
                             self.feedback("camera.fill",clipboard ? "В буфере · ⌘V" : "На рабочем столе")
-                            if self.haptics { self.previewTick() }
+                            if tickOnSuccess && self.haptics { self.previewTick() }
                         } else if !CGPreflightScreenCaptureAccess() {
                             let granted = CGRequestScreenCaptureAccess()
                             self.error = granted
@@ -431,9 +440,11 @@ final class Model: ObservableObject {
     }
 
     private func shortcut(_ shortcut: Shortcut, side: Side) {
-        if shortcut == .screenshot { screenshot(); return }
-        if shortcut == .play || shortcut == .pause { playback(shortcut); return }
         guard shortcut != .off else { return }
+        // Confirm the gesture once, independent of command latency and slider accents.
+        playTapHaptic()
+        if shortcut == .screenshot { screenshot(tickOnSuccess:false); return }
+        if shortcut == .play || shortcut == .pause { playback(shortcut,tickOnSuccess:false); return }
         let action: Control = shortcut == .mute ? .volume : shortcut == .keys ? .keyboard : .brightness
         let low = action == .brightness ? options.dimLevel : 0
         if action == .volume {
@@ -454,7 +465,6 @@ final class Model: ObservableObject {
             serviceVolume()
             guard volumeGate.device != nil else { return }
         } else if !Levels.set(action,level) { error = "Недоступно · " + action.rawValue; return }
-        if haptics { previewTick(options.smart) }
         refresh()
         display(side,action,level)
     }

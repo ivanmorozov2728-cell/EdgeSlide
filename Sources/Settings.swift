@@ -348,6 +348,15 @@ struct SettingsView: View {
         }.card()
         VStack(spacing:13) {
             Text("Двойные касания").font(.headline).frame(maxWidth:.infinity,alignment:.leading)
+            HStack {
+                Picker("Отклик",selection:$model.tapHaptic) {
+                    ForEach(TapHaptic.allCases,id:\.self) { mode in Text(mode.title).tag(mode) }
+                }.pickerStyle(.segmented)
+                Button("Проверить") { model.playTapHaptic() }
+                    .disabled(model.tapHaptic == .off)
+            }.disabled(!model.haptics)
+            Text(model.haptics ? "Один щелчок при распознавании жеста. Сила одинакова для всех зон и команд." : "Для выбора силы щелчка включите виброотклик выше.")
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
             range("Интервал",$model.options.interval,0.22...0.6,0.02,"%.2f с")
             range("Приглушить экран до",Binding(get:{o.dimLevel*100},set:{model.options.dimLevel = $0/100}),2...40,1,"%.0f%%")
             Text("Назначьте действие в разделе «Края». «Только пауза» не запускает воспроизведение повторно. В автоматическом режиме команды паузы направляются системному проигрывателю.").foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
