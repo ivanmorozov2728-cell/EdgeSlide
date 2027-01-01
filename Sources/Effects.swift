@@ -4,8 +4,6 @@ struct Options: Codable {
     var strips = [Strip(enabled:true,action:.brightness),Strip(enabled:true,action:.volume),
                   Strip(enabled:false,action:.seek),Strip(enabled:false,action:.keyboard)]
     var independent = true
-    var smart = true
-    var tickStep = 1
     var cooldown = EdgeGesture.typingDelay
     var interval = 0.34
     var glow = false

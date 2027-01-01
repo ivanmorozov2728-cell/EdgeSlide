@@ -70,14 +70,17 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
 
     private func makeWindow() -> NSWindow {
         let window = NSWindow(contentViewController:NSHostingController(rootView:SettingsView(model:model)))
-        window.styleMask = [.titled,.closable,.miniaturizable,.fullSizeContentView]
+        window.styleMask = [.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView]
+        window.contentMinSize = NSSize(width:855,height:574)
+        window.setContentSize(NSSize(width:920,height:706))
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.titleVisibility = .hidden
         window.title = "EdgeSlide"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.center()
+        if !window.setFrameUsingName("EdgeSlideSettingsV2") { window.center() }
+        window.setFrameAutosaveName("EdgeSlideSettingsV2")
         return window
     }
 

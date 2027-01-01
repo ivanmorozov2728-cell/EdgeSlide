@@ -1,11 +1,23 @@
 import SwiftUI
 
 private enum Pane: String, CaseIterable {
-    case pad = "Края", feedback = "Отклик", audio = "Звук", protection = "Защита", style = "Оформление", system = "Основные"
+    case pad = "Края", feedback = "Отклик", commands = "Команды", audio = "Звук", protection = "Защита", style = "Оформление", system = "Основные"
+    var tint: Color {
+        switch self {
+        case .pad: return .blue
+        case .feedback: return .indigo
+        case .commands: return .orange
+        case .audio: return .pink
+        case .protection: return .green
+        case .style: return .purple
+        case .system: return .gray
+        }
+    }
     var icon: String {
         switch self {
         case .pad: return "rectangle.inset.filled"
         case .feedback: return "waveform"
+        case .commands: return "bolt.fill"
         case .audio: return "speaker.wave.2"
         case .protection: return "hand.raised"
         case .style: return "paintpalette"
@@ -143,9 +155,9 @@ private struct PadView: View {
     }
 }
 
-private extension View {
+extension View {
     func card() -> some View {
-        self.padding(15).background(.background.opacity(0.76),in:RoundedRectangle(cornerRadius:16))
+        self.padding(17).background(Color(nsColor:.controlBackgroundColor).opacity(0.86),in:RoundedRectangle(cornerRadius:16))
             .overlay(RoundedRectangle(cornerRadius:16).stroke(.primary.opacity(0.07)))
     }
     @ViewBuilder func glassPanel(_ on: Bool) -> some View {
@@ -162,69 +174,106 @@ struct SettingsView: View {
     @AppStorage("editingTaps") private var editingTaps = false
     private var strip: Binding<Strip> { $model.options.strips[side.rawValue] }
     private var o: Options { model.options }
-    var body: some View {
-        HStack(spacing:14) {
-            VStack(alignment:.leading,spacing:9) {
-                HStack(spacing:7) {
-                    Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:38,height:38)
-                    Text("EdgeSlide").font(.system(size:21,weight:.bold,design:.rounded))
-                }.padding(.bottom,9)
-                ForEach(Pane.allCases,id:\.self) { pane in
-                    Button {
-                        if section != pane { model.calibrate(nil) }
-                        section = pane
-                    } label: {
-                        HStack(spacing:10) {
-                            Image(systemName:pane.icon).frame(width:20).foregroundStyle(section == pane ? Color.white : .accentColor)
-                            Text(pane.rawValue).fontWeight(.medium)
-                            Spacer()
-                        }.padding(.horizontal,10).frame(height:35)
-                            .background(section == pane ? Color.accentColor : .clear,in:RoundedRectangle(cornerRadius:11))
-                            .foregroundStyle(section == pane ? Color.white : .primary)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+    private func navigation(_ pane: Pane) -> some View {
+        let selected = section == pane
+        return Button {
+            if !selected { model.calibrate(nil); section = pane }
+        } label: {
+            HStack(spacing:10) {
+                Image(systemName:pane.icon)
+                    .font(.system(size:13,weight:.semibold)).foregroundStyle(.white)
+                    .frame(width:25,height:25)
+                    .background(pane.tint.gradient,in:RoundedRectangle(cornerRadius:7))
+                Text(pane.rawValue).font(.system(size:14,weight:selected ? .semibold : .regular))
+                Spacer()
+            }.padding(.horizontal,9).frame(height:40)
+                .background(selected ? Color.accentColor.opacity(0.15) : Color.clear,in:RoundedRectangle(cornerRadius:11))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var sidebar: some View {
+        VStack(alignment:.leading,spacing:4) {
+            HStack(spacing:7) {
+                Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:44,height:44)
+                Text("EdgeSlide").font(.system(size:21,weight:.bold,design:.rounded))
+            }.padding(.bottom,16)
+            ForEach([Pane.pad,.feedback,.commands,.audio],id:\.self) { navigation($0) }
+            Divider().padding(.vertical,9).padding(.horizontal,8)
+            ForEach([Pane.protection,.style,.system],id:\.self) { navigation($0) }
+            Spacer(minLength:12)
+            if (o.lock || model.blockTapClicks) && !model.cursorReady {
+                Button { CursorLock.shared.requestAccess() } label: {
+                    Label("Разрешить доступ",systemImage:"lock.open")
+                }.controlSize(.small).padding(.horizontal,6).help("Для фиксации курсора и блокировки кликов")
+            }
+            if !model.connected { Button("Переподключить") { model.connect() }.controlSize(.small) }
+            Divider().padding(.vertical,8)
+            HStack {
+                VStack(alignment:.leading,spacing:4) {
+                    Text("Жесты").font(.headline)
+                    HStack(spacing:5) {
+                        Circle().fill(model.running ? Color.green : .orange).frame(width:7,height:7)
+                        Text(model.running ? "Включены" : model.status)
+                            .foregroundStyle(.secondary).font(.system(size:11)).lineLimit(2)
+                    }
                 }
                 Spacer()
-                if (o.lock || model.blockTapClicks) && !model.cursorReady {
-                    Button("Разрешить доступ") { CursorLock.shared.requestAccess() }.controlSize(.small)
+                Toggle("Жесты",isOn:Binding(get:{model.enabled},set:model.setEnabled)).labelsHidden()
+            }.padding(.horizontal,7).padding(.bottom,5)
+        }.padding(12).frame(width:207).glassPanel(o.glass)
+    }
+
+    private var heading: some View {
+        HStack(spacing:12) {
+            Text(section.rawValue).font(.system(size:25,weight:.bold,design:.rounded))
+            Spacer()
+            Group {
+                ForEach([Control.brightness,.volume],id:\.self) { action in
+                    HStack(spacing:5) {
+                        Image(systemName:action.icon).foregroundStyle(o.color(action))
+                        Text(model.label(action)).monospacedDigit()
+                    }.font(.system(size:13,weight:.medium))
                 }
-                if !model.connected { Button("Переподключить") { model.connect() } }
-                Divider()
-                toggleRow("Жесты",isOn:Binding(get:{model.enabled},set:model.setEnabled)).toggleStyle(.switch)
-                HStack(spacing:5) {
-                    Circle().fill(model.running ? Color.green : .orange).frame(width:7,height:7)
-                    Text(model.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }.padding(14).frame(width:194).glassPanel(o.glass)
-            VStack(alignment:.leading,spacing:10) {
-                HStack {
-                    Text(section.rawValue).font(.system(size:23,weight:.bold,design:.rounded))
-                    Spacer()
-                    ForEach([Control.brightness,.volume],id:\.self) { action in
-                        Label(model.label(action),systemImage:action.icon).foregroundStyle(o.color(action)).monospacedDigit()
-                    }
-                }.padding(.horizontal,5)
+            }
+        }.frame(height:40)
+    }
+
+    var body: some View {
+        HStack(alignment:.top,spacing:19) {
+            sidebar
+            VStack(alignment:.leading,spacing:9) {
+                heading.padding(.horizontal,7)
                 if let error = model.error {
-                    HStack { Text(error).font(.callout); Spacer(); Button("OK") { model.error = nil } }.foregroundStyle(.orange)
+                    HStack {
+                        Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text(error).font(.callout).fixedSize(horizontal:false,vertical:true)
+                        Spacer()
+                        Button("OK") { model.error = nil }
+                    }.padding(10).background(Color.orange.opacity(0.10),in:RoundedRectangle(cornerRadius:10))
                 }
                 ScrollView {
-                    VStack(spacing:12) {
+                    VStack(spacing:14) {
                         switch section {
                         case .pad: edges
-                        case .feedback: feedback
+                        case .feedback: HapticPanel(model:model)
+                        case .commands: commands
                         case .audio: audio
                         case .protection: protection
                         case .style: style
                         case .system: general
                         }
-                    }.frame(maxWidth:.infinity).padding(.horizontal,5).padding(.vertical,4)
+                    }.frame(maxWidth:760).padding(.horizontal,7).padding(.vertical,4)
+                        .frame(maxWidth:.infinity)
                 }.id(section)
-            }.frame(width:530)
-        }.padding(.horizontal,18).padding(.bottom,16).padding(.top,5).frame(width:774,height:600)
-        .toggleStyle(.switch).controlSize(.small)
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.padding(.horizontal,16).padding(.bottom,16).padding(.top,6)
+        .frame(minWidth:855,idealWidth:920,maxWidth:.infinity,minHeight:548,idealHeight:680,maxHeight:.infinity)
+        .toggleStyle(.switch)
         .background {
+            Color(nsColor:.windowBackgroundColor)
             if o.glass {
-                LinearGradient(colors:[o.color(.volume).opacity(0.15),Color.clear,o.color(.seek).opacity(0.08)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                LinearGradient(colors:[Color.blue.opacity(0.10),Color.clear,Color.indigo.opacity(0.045)],startPoint:.topLeading,endPoint:.bottomTrailing)
             }
         }
     }
@@ -247,6 +296,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var edges: some View {
+        HStack(spacing:14) {
         Picker("Край",selection:$side) {
             ForEach(Side.allCases,id:\.self) { s in Text(s.name).tag(s) }
         }.pickerStyle(.segmented).labelsHidden().disabled(model.calibration != nil)
@@ -254,7 +304,8 @@ struct SettingsView: View {
             Text("Свайп").tag(false)
             Text("Двойное касание").tag(true)
         }.pickerStyle(.segmented).labelsHidden().disabled(model.calibration != nil)
-        PadView(taps:editingTaps,model:model,selected:$side).frame(width:350,height:212).padding(.vertical,3)
+        }
+        PadView(taps:editingTaps,model:model,selected:$side).frame(width:372,height:225).padding(.vertical,3)
             .onAppear { model.padVisible = true }
             .onDisappear { model.padVisible = false }
         if editingTaps { tapSettings } else { swipeSettings }
@@ -333,36 +384,21 @@ struct SettingsView: View {
 
     }
 
-    @ViewBuilder private var feedback: some View {
-        VStack(spacing:13) {
-            toggleRow("Виброотклик",isOn:$model.haptics)
-            Divider()
-            toggleRow("Усилить щелчок на 0, 25, 50, 75 и 100%",isOn:$model.options.smart).disabled(!model.haptics)
-            Picker("Шаг вибрации",selection:$model.options.tickStep) {
-                ForEach([1,2,5,10],id:\.self) { Text("\($0)%").tag($0) }
-            }.pickerStyle(.segmented).disabled(!model.haptics)
-            HStack {
-                Button("Обычный щелчок") { model.previewTick() }
-                Button("Усиленный щелчок") { model.previewTick(true) }
-            }
-        }.card()
-        VStack(spacing:13) {
-            Text("Двойные касания").font(.headline).frame(maxWidth:.infinity,alignment:.leading)
-            HStack {
-                Picker("Отклик",selection:$model.tapHaptic) {
-                    ForEach(TapHaptic.allCases,id:\.self) { mode in Text(mode.title).tag(mode) }
-                }.pickerStyle(.segmented)
-                Button("Проверить") { model.playTapHaptic() }
-                    .disabled(model.tapHaptic == .off)
-            }.disabled(!model.haptics)
-            Text(model.haptics ? "Один щелчок при распознавании жеста. Сила одинакова для всех зон и команд." : "Для выбора силы щелчка включите виброотклик выше.")
-                .font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
+    @ViewBuilder private var commands: some View {
+        VStack(alignment:.leading,spacing:14) {
+            Label("Двойные касания",systemImage:"hand.tap").font(.headline)
             range("Интервал",$model.options.interval,0.22...0.6,0.02,"%.2f с")
             range("Приглушить экран до",Binding(get:{o.dimLevel*100},set:{model.options.dimLevel = $0/100}),2...40,1,"%.0f%%")
-            Text("Назначьте действие в разделе «Края». «Только пауза» не запускает воспроизведение повторно. В автоматическом режиме команды паузы направляются системному проигрывателю.").foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Text("Команды можно назначать на весь край или на каждую из двух его частей.").foregroundStyle(.secondary)
+            Button("Назначить на краю…") { editingTaps = true; section = .pad }
+
         }.card()
         VStack(alignment:.leading,spacing:12) {
             Label("Снимок экрана",systemImage:"camera").font(.headline)
+                .onAppear { model.checkScreenPermission() }
+                .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+                    model.checkScreenPermission()
+                }
             Picker("Режим",selection:$model.shotMode) {
                 ForEach(ShotMode.allCases,id:\.self) { mode in Text(mode.rawValue).tag(mode) }
             }.pickerStyle(.segmented)
@@ -371,10 +407,13 @@ struct SettingsView: View {
                 Text("Буфер обмена").tag(true)
             }.pickerStyle(.segmented)
             toggleRow("Без звука",isOn:$model.silentShot)
+            if let granted = model.screenAuthorized {
+                Label(granted ? "Доступ к экрану есть" : "macOS не подтвердила доступ к экрану",
+                      systemImage:granted ? "checkmark.circle" : "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Button("Настройки записи экрана…") {
-                if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                    NSWorkspace.shared.open(url)
-                }
+                model.openScreenPermissionSettings()
             }
             Text("Вызовите снимок из строки меню или двойным касанием. В режиме «Буфер обмена» вставьте изображение через ⌘V. Файл в этом режиме не создаётся. Для отмены выбора нажмите Esc.").foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }.card()

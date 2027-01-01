@@ -107,25 +107,54 @@ struct EdgeGesture {
     }
 }
 
-enum TapHaptic: String, CaseIterable {
-    case off, normal, strong
+struct HapticSettings: Codable, Equatable {
+    var swipe: Bool
+    var doubleTap: Bool
 
-    init(saved: String?) {
-        self = saved.flatMap(Self.init(rawValue:)) ?? .normal
-    }
-
-    var title: String {
-        switch self {
-        case .off: return "Выкл."
-        case .normal: return "Обычный"
-        case .strong: return "Усиленный"
+    static func load(from store: UserDefaults = .standard) -> Self {
+        if let data = store.data(forKey:"gestureHaptics"),
+           let saved = try? JSONDecoder().decode(Self.self,from:data) { return saved }
+        let enabled = store.object(forKey:"haptics") as? Bool ?? true
+        let mix = store.data(forKey:"hapticMix").flatMap {
+            try? JSONDecoder().decode([String:String].self,from:$0)
         }
+        let silent = mix?["step"] == "silent" && mix?["landmark"] == "silent"
+        return Self(swipe:enabled && !silent, doubleTap:enabled && store.string(forKey:"tapHaptic") != "off")
     }
 
-    func play(enabled: Bool, tick: (Bool) -> Void) {
-        guard enabled, self != .off else { return }
-        tick(self == .strong)
+    func save(to store: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) { store.set(data,forKey:"gestureHaptics") }
     }
+}
+
+struct SwipeHaptics {
+    private var mark: Int
+    private var direction = 0
+
+    init(level: Double) { mark = Int((level * 100).rounded()) }
+
+    mutating func advance(to level: Double) -> Bool {
+        let percent = level * 100
+        let next = Int(percent.rounded())
+        guard next != mark else { return false }
+        let sign = next > mark ? 1 : -1
+        // Ignore small reversals at the rounding boundary.
+        if sign == -direction && abs(percent - Double(mark)) < 0.8 { return false }
+        direction = sign
+        mark = next
+        return true
+    }
+}
+
+struct ScreenAccess {
+    private(set) var waiting = false
+
+    mutating func canAttempt(authorized: Bool) -> Bool {
+        if authorized { waiting = false }
+        return !waiting
+    }
+
+    mutating func denied() { waiting = true }
 }
 
 struct LevelTicks {
@@ -211,6 +240,7 @@ struct TouchPath {
     let u: Double
     let v: Double
     var zone: TapZone = .whole
+    private(set) var tapFeedbackSent = false
     var across = 0.0
     var along = 0.0
     mutating func track(_ x: Double, _ y: Double) {
@@ -219,18 +249,35 @@ struct TouchPath {
     }
     var slope: Double { across * (side.horizontal ? 0.42 : 1) / max(0.001,along) }
     var acceptable: Bool { along >= 0.16 && slope < 0.32 }
+    private var withinTapBounds: Bool { across < 0.018 && along < 0.022 }
     func isTap(_ now: Double) -> Bool {
-        (0.025...0.19).contains(now-start) && across < 0.018 && along < 0.022
+        (0.025...0.19).contains(now-start) && withinTapBounds
+    }
+
+    // AppKit can suppress a pulse after lift. Wait for a second stable sample
+    // but leave actual command recognition to TapPair.accept on release.
+    mutating func takeTapFeedback(pair: TapPair, at time: Double, interval: Double) -> Bool {
+        guard !tapFeedbackSent, (0.012...0.19).contains(time-start), withinTapBounds,
+              pair.matches(self, at:time, interval:interval) else { return false }
+        tapFeedbackSent = true
+        return true
     }
 }
 
 struct TapPair {
     var previous: TouchPath?
+
+    func matches(_ path: TouchPath, at time: Double, interval: Double) -> Bool {
+        guard let prior = previous else { return false }
+        return prior.side == path.side && prior.zone == path.zone &&
+            time-prior.start <= interval + 0.18 &&
+            path.start-prior.start <= interval && path.start > prior.start &&
+            abs(path.u-prior.u) < 0.045 && abs(path.v-prior.v) < 0.075
+    }
+
     mutating func accept(_ path: TouchPath, end: Double, interval: Double) -> Bool {
         guard path.isTap(end) else { previous = nil; return false }
-        if let prior = previous, prior.side == path.side, prior.zone == path.zone, end-prior.start <= interval + 0.18,
-           path.start-prior.start <= interval, path.start > prior.start,
-           abs(path.u-prior.u) < 0.045, abs(path.v-prior.v) < 0.075 {
+        if matches(path, at:end, interval:interval) {
             previous = nil
             return true
         }
@@ -256,11 +303,6 @@ func tapZone(_ side: Side, position: Double, strips: [Strip]) -> TapZone {
     let first = side.horizontal ? position < track.lower + fraction * (track.upper-track.lower)
                                 : position > 1 - fraction
     return first ? .first : .second
-}
-
-func accentTick(from: Double, to: Double) -> Bool {
-    let a = Int((from*100).rounded()), b = Int((to*100).rounded())
-    return [0,25,50,75,100].contains { (a < $0 && b >= $0) || (a > $0 && b <= $0) }
 }
 
 // The side bands own the corners, so the top and bottom sliders have

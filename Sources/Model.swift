@@ -46,7 +46,6 @@ final class Model: ObservableObject {
     @Published var notice: String?
     private var path: TouchPath?
     private var pair = TapPair()
-    private var previousLevel = 0.0
     private var restored: [Control:Double] = [:]
     private var mediaDelta = 0.0
     private var mediaPlayer = Player.automatic
@@ -124,22 +123,14 @@ final class Model: ObservableObject {
         }
     }
     @AppStorage("protection") var protection = true
-    @Published var haptics = UserDefaults.standard.object(forKey:"haptics") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(haptics,forKey:"haptics") }
+    @Published var haptics = HapticSettings.load() {
+        didSet { haptics.save() }
     }
-    @Published var tapHaptic = TapHaptic(saved:UserDefaults.standard.string(forKey:"tapHaptic")) {
-        didSet { UserDefaults.standard.set(tapHaptic.rawValue,forKey:"tapHaptic") }
-    }
-    func playTapHaptic() {
-        tapHaptic.play(enabled:haptics,tick:previewTick)
-    }
-
     private var ticks = LevelTicks()
+    private var swipeHaptics = SwipeHaptics(level:0)
 
-    func previewTick(_ strong: Bool = false) {
-        if (strong ? strongTick() : tickPad()) == 0 {
-            NSHapticFeedbackManager.defaultPerformer.perform(strong ? .levelChange : .alignment, performanceTime: .now)
-        }
+    private func tick() {
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime:.now)
     }
 
     @AppStorage("enabled") var enabled = true
@@ -304,12 +295,10 @@ final class Model: ObservableObject {
         updateBar()
     }
 
-    private func vibrate(_ value: Double) {
-        let a = Int((previousLevel*100).rounded())
-        let b = Int((value*100).rounded())
-        let strong = options.smart && accentTick(from:previousLevel,to:value)
-        previousLevel = value
-        if haptics && (strong || a/options.tickStep != b/options.tickStep) { previewTick(strong) }
+    private func vibrate(_ value: Double, token: UInt64, time: TimeInterval) {
+        guard swipeHaptics.advance(to:value), haptics.swipe, running,
+              now - time < 0.05, contactActive(token) != 0 else { return }
+        tick()
     }
 
     private func flush() {
@@ -326,7 +315,6 @@ final class Model: ObservableObject {
             return
         }
         guard ticks.changed(level) else { return }
-        vibrate(level)
         if target == .brightness { light = level }
         if target == .volume { sound = level }
         display(side,target,level)
@@ -350,14 +338,13 @@ final class Model: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline:.now()+1.5,execute:reset)
     }
 
-    func playback(_ command: Shortcut, tickOnSuccess: Bool = true) {
+    func playback(_ command: Shortcut) {
         guard command == .pause || command == .play else { return }
         do {
             let pause = command == .pause
             if options.player != .automatic || sendPlaybackCommand(pause ? 1 : 0) == 0 {
                 _ = try options.player.send(.seek,delta:0,playback:command)
             }
-            if tickOnSuccess && haptics { previewTick() }
             feedback(pause ? "pause.fill" : "playpause.fill","")
         } catch {
             self.error = error.localizedDescription
@@ -365,8 +352,39 @@ final class Model: ObservableObject {
         }
     }
 
-    func screenshot(tickOnSuccess: Bool = true) {
+    private var screenAccess = ScreenAccess()
+    @Published private(set) var screenAuthorized: Bool?
+
+    func checkScreenPermission() {
+        let authorized = CGPreflightScreenCaptureAccess()
+        if screenAuthorized != authorized { screenAuthorized = authorized }
+    }
+
+    func openScreenPermissionSettings() {
+        // Only a deliberate press in Settings can explicitly request consent.
+        if !CGPreflightScreenCaptureAccess() && CGRequestScreenCaptureAccess() {
+            checkScreenPermission()
+            return
+        }
+        if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func showScreenAccessError() {
+        error = "macOS не подтвердила доступ к экрану. Откройте «Команды» → «Настройки записи экрана…», разрешите доступ для установленной копии EdgeSlide и перезапустите её."
+        feedback("lock.fill","Проверьте доступ")
+    }
+
+    func screenshot() {
         guard !capturing else { return }
+        if screenAccess.waiting {
+            checkScreenPermission()
+            guard screenAccess.canAttempt(authorized:screenAuthorized == true) else {
+                showScreenAccessError()
+                return
+            }
+        }
         cancelStroke()
         glow.hide()
         error = nil
@@ -408,14 +426,14 @@ final class Model: ObservableObject {
                                 board.availableType(from:[.png,.tiff]) != nil
                         }
                         if completed && delivered {
+                            if self.screenAuthorized != true { self.screenAuthorized = true }
                             self.feedback("camera.fill",clipboard ? "В буфере · ⌘V" : "На рабочем столе")
-                            if tickOnSuccess && self.haptics { self.previewTick() }
                         } else if !CGPreflightScreenCaptureAccess() {
-                            let granted = CGRequestScreenCaptureAccess()
-                            self.error = granted
-                                ? "Доступ предоставлен. Перезапустите EdgeSlide и повторите снимок."
-                                : "macOS не подтвердила доступ к экрану. В разделе «Запись экрана и системного звука» заново добавьте запущенную копию EdgeSlide и перезапустите её."
-                            self.feedback("lock.fill","Проверьте доступ")
+                            // screencapture already triggered the system permission flow.
+                            // Do not immediately ask again, or re-prompt on every tap.
+                            self.screenAuthorized = false
+                            self.screenAccess.denied()
+                            self.showScreenAccessError()
                         } else if mode == .full {
                             self.error = clipboard
                                 ? "Снимок не попал в буфер обмена. Попробуйте сохранить PNG на рабочий стол."
@@ -441,10 +459,8 @@ final class Model: ObservableObject {
 
     private func shortcut(_ shortcut: Shortcut, side: Side) {
         guard shortcut != .off else { return }
-        // Confirm the gesture once, independent of command latency and slider accents.
-        playTapHaptic()
-        if shortcut == .screenshot { screenshot(tickOnSuccess:false); return }
-        if shortcut == .play || shortcut == .pause { playback(shortcut,tickOnSuccess:false); return }
+        if shortcut == .screenshot { screenshot(); return }
+        if shortcut == .play || shortcut == .pause { playback(shortcut); return }
         let action: Control = shortcut == .mute ? .volume : shortcut == .keys ? .keyboard : .brightness
         let low = action == .brightness ? options.dimLevel : 0
         if action == .volume {
@@ -516,7 +532,6 @@ final class Model: ObservableObject {
             do {
                 if let level = try mediaPlayer.send(target,delta:mediaDelta) {
                     display(side,target,level)
-                    if haptics { previewTick() }
                 }
             } catch { self.error = error.localizedDescription }
         } else {
@@ -589,6 +604,11 @@ final class Model: ObservableObject {
         }
         let delta = gesture.move(1,id,u,v,width:strip.width/100,time:time,protection:protection,broad:broad,sinceKey:sinceKey)
         if gesture.phase == .blocked { cancelStroke(); return }
+        if gesture.phase == .waiting, pair.previous != nil, haptics.doubleTap,
+           strip.shortcut(in:stroke.zone) != .off, contactActive(token) != 0,
+           path?.takeTapFeedback(pair:pair,at:time,interval:options.interval) == true {
+            tick()
+        }
         if options.lock { CursorLock.shared.hold() }
         guard gesture.phase == .active else { return }
         if active == nil { CursorLock.shared.cancelTap() }
@@ -605,7 +625,7 @@ final class Model: ObservableObject {
             routed = target == .player && mixer.active
             if routed {
                 current = mixer.level
-                previousLevel = mixer.level
+                swipeHaptics = SwipeHaptics(level:mixer.level)
                 ticks = LevelTicks()
                 _ = ticks.changed(mixer.level)
             } else if target.media {
@@ -626,7 +646,7 @@ final class Model: ObservableObject {
                     current = Levels.get(target)
                 }
                 ticks = LevelTicks()
-                if let current { _ = ticks.changed(current); previousLevel = current }
+                if let current { _ = ticks.changed(current); swipeHaptics = SwipeHaptics(level:current) }
                 else { error = "Недоступно · " + target.rawValue }
             }
         }
@@ -636,8 +656,8 @@ final class Model: ObservableObject {
             guard mixer.active else { cancelStroke(); return }
             let value = min(1,max(0,mixer.level+increment))
             mixer.level = value
+            vibrate(value,token:token,time:time)
             if ticks.changed(value) {
-                vibrate(value)
                 display(side,target,value)
             }
             return
@@ -657,6 +677,7 @@ final class Model: ObservableObject {
         guard level != current else { return }
         self.current = level
         pending = level
+        vibrate(level,token:token,time:time)
         if time-lastWrite >= 1.0/60 { flush() }
     }
 }

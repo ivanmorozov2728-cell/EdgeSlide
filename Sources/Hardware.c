@@ -17,29 +17,6 @@ typedef struct {
 _Static_assert(sizeof(Touch)==96 && offsetof(Touch,x)==32, "Unexpected touch layout");
 typedef int (*Callback)(void *, Touch *, int, double, int);
 static void *pad;
-static void *actuator;
-static int (*actuate)(void *, int, int, int, int);
-static int (*closeActuator)(void *);
-
-static void setupHaptics(void *lib) {
-    int (*getID)(void *,uint64_t *) = dlsym(lib,"MTDeviceGetDeviceID");
-    void *(*make)(uint64_t) = dlsym(lib,"MTActuatorCreateFromDeviceID");
-    int (*openActuator)(void *) = dlsym(lib,"MTActuatorOpen");
-    closeActuator = dlsym(lib,"MTActuatorClose");
-    actuate = dlsym(lib,"MTActuatorActuate");
-    uint64_t id = 0;
-    if (!getID || !make || !openActuator || !closeActuator || !actuate ||
-        getID(pad,&id) != 0 || !id) return;
-    void *handle = make(id);
-    if (!handle) return;
-    if (openActuator(handle) == 0) actuator = handle;
-    else CFRelease(handle);
-}
-
-int tickPad(void) {
-    return actuator && actuate(actuator,4,0,0,0) == 0;
-}
-
 static void (*unregisterFrame)(void *,Callback);
 static void (*stop)(void *);
 static _Atomic(Frame) deliver;
@@ -48,6 +25,8 @@ static _Atomic(Frame) deliver;
 static _Atomic(uint64_t) ignored;
 static uint64_t sequence = 1;
 static _Atomic(uint64_t) latest;
+static _Atomic(uint64_t) activeTouch;
+int contactActive(uint64_t token) { return token != 0 && activeTouch == token; }
 uint64_t latestContact(void) { return latest; }
 static int touching, skipped;
 // Permille, rounded outward. Read all edges as a single snapshot at contact start.
@@ -80,6 +59,7 @@ static int receive(void *device, Touch *points, int n, double time, int frame) {
     }
     if (!count) {
         if (!touching) return 0;
+        activeTouch = 0;
         touching = 0;
         if (!skipped) send(0,0,0,0,sequence,0);
         sequence++;
@@ -89,6 +69,7 @@ static int receive(void *device, Touch *points, int n, double time, int frame) {
             skipped = count == 1 ? outside(x,y) : edges != UINT64_MAX;
             touching = 1;
         }
+        activeTouch = count == 1 && !skipped ? sequence : 0;
         if (!skipped && ignored != sequence) send(count,id,x/count,y/count,sequence,broad);
     }
     return 0;
@@ -106,7 +87,6 @@ int startPad(Frame handler) {
     if(!create || !reg || !start || !stop || !unregisterFrame) return -1;
     pad=create();
     if(!pad) return 0;
-    setupHaptics(lib);
     sequence++;
     touching=0;
     deliver=handler;
@@ -116,12 +96,8 @@ int startPad(Frame handler) {
 }
 void stopPad(void) {
     deliver=NULL;
+    activeTouch=0;
     if(!pad) return;
-    if (actuator) {
-        closeActuator(actuator);
-        CFRelease(actuator);
-        actuator = NULL;
-    }
     unregisterFrame(pad,receive);
     stop(pad);
     CFRelease(pad);
@@ -139,10 +115,6 @@ int readLight(uint32_t display,float *value) {
 int writeLight(uint32_t display,float value) {
     int (*set)(uint32_t,float)=displaySymbol("DisplayServicesSetBrightness");
     return set?set(display,value):-1;
-}
-
-int strongTick(void) {
-    return actuator && actuate(actuator,6,0,0,0) == 0;
 }
 
 // Dispatch to the macOS Now Playing session without reading media metadata.

@@ -219,9 +219,6 @@ var swipe = touch(3)
 swipe.track(0.06,0.72)
 precondition(!taps.accept(swipe,end:3.1,interval:0.34))
 precondition(swipe.acceptable)
-precondition(accentTick(from:0.24,to:0.27))
-precondition(accentTick(from:0.77,to:0.74))
-precondition(!accentTick(from:0.44,to:0.45))
 for _ in 0...50 { strips[0].learn(0.8) }
 precondition(strips[0].learned <= 0.23 && strips[0].learned > 0.18)
 precondition(strips[0].tolerance(adaptive:false) == 0.18)
@@ -394,20 +391,74 @@ do {
 }
 
 do {
-    precondition(TapHaptic(saved:nil) == .normal)
-    precondition(TapHaptic(saved:"unknown") == .normal)
-    for mode in TapHaptic.allCases {
-        let saved = TapHaptic(saved:mode.rawValue)
-        precondition(saved == mode)
-        var pulses: [Bool] = []
-        saved.play(enabled:false) { pulses.append($0) }
-        precondition(pulses.isEmpty)
-        saved.play(enabled:true) { pulses.append($0) }
-        switch mode {
-        case .off: precondition(pulses.isEmpty)
-        case .normal: precondition(pulses == [false])
-        case .strong: precondition(pulses == [true])
+    let name = "EdgeSlideTests." + UUID().uuidString
+    let store = UserDefaults(suiteName:name)!
+    defer { store.removePersistentDomain(forName:name) }
+    precondition(HapticSettings.load(from:store) == HapticSettings(swipe:true,doubleTap:true))
+    store.set(false,forKey:"haptics")
+    precondition(HapticSettings.load(from:store) == HapticSettings(swipe:false,doubleTap:false))
+    store.set(true,forKey:"haptics")
+    store.set("off",forKey:"tapHaptic")
+    precondition(HapticSettings.load(from:store) == HapticSettings(swipe:true,doubleTap:false))
+    store.set("normal",forKey:"tapHaptic")
+    store.set(try JSONEncoder().encode(["step":"silent","landmark":"silent"]),forKey:"hapticMix")
+    precondition(HapticSettings.load(from:store) == HapticSettings(swipe:false,doubleTap:true))
+    for swipe in [false,true] {
+        for tap in [false,true] {
+            let settings = HapticSettings(swipe:swipe,doubleTap:tap)
+            settings.save(to:store)
+            precondition(HapticSettings.load(from:store) == settings)
         }
     }
-    print("Double-tap haptic selection, defaults, mute and single pulse passed")
+    print("Both independent switches, migration and all four saved combinations passed")
+}
+
+do {
+    var h = SwipeHaptics(level:0.49)
+    precondition(h.advance(to:0.496))
+    for _ in 0..<1000 {
+        precondition(!h.advance(to:0.494))
+        precondition(!h.advance(to:0.496))
+    }
+    for level in [0.51,0.50,0.25,0.02,0,0.75,1] {
+        precondition(h.advance(to:level))
+        precondition(!h.advance(to:level))
+    }
+    var screen = ScreenAccess()
+    precondition(screen.canAttempt(authorized:false))
+    screen.denied()
+    for _ in 0..<20 { precondition(!screen.canAttempt(authorized:false)) }
+    precondition(screen.canAttempt(authorized:true))
+    precondition(!screen.waiting)
+    print("Swipe jitter and repeated screen permission requests passed")
+}
+
+do {
+    for side in Side.allCases {
+        var pair = TapPair()
+        var first = touch(1,side)
+        precondition(!first.takeTapFeedback(pair:pair,at:1.04,interval:0.34))
+        precondition(!pair.accept(first,end:1.07,interval:0.34))
+        var second = touch(1.2,side)
+        precondition(!second.takeTapFeedback(pair:pair,at:1.201,interval:0.34))
+        precondition(second.takeTapFeedback(pair:pair,at:1.216,interval:0.34))
+        precondition(!second.takeTapFeedback(pair:pair,at:1.24,interval:0.34))
+        precondition(pair.accept(second,end:1.25,interval:0.34))
+        precondition(pair.previous == nil)
+        pair.previous = first
+        var adjacent = touch(1.2,side)
+        adjacent.zone = .second
+        precondition(!adjacent.takeTapFeedback(pair:pair,at:1.23,interval:0.34))
+        var late = touch(1.4,side)
+        precondition(!late.takeTapFeedback(pair:pair,at:1.43,interval:0.34))
+        var moving = touch(1.2,side)
+        moving.track(0.05,0.47)
+        precondition(!moving.takeTapFeedback(pair:pair,at:1.23,interval:0.34))
+        precondition(!pair.accept(moving,end:1.28,interval:0.34))
+        pair.previous = first
+        var held = touch(1.2,side)
+        precondition(held.takeTapFeedback(pair:pair,at:1.22,interval:0.34))
+        precondition(!pair.accept(held,end:1.45,interval:0.34))
+    }
+    print("In-contact double-tap pulse and independent command validation passed")
 }

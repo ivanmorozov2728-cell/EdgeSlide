@@ -19,5 +19,6 @@ fi
 if [[ -n "${EDGESLIDE_BUNDLE_ID:-}" ]]; then
     plutil -replace CFBundleIdentifier -string "$EDGESLIDE_BUNDLE_ID" EdgeSlide.app/Contents/Info.plist
 fi
-codesign --force --sign - EdgeSlide.app
+# Use the same signing identity across updates to preserve the app identity.
+codesign --force --sign "${EDGESLIDE_SIGN_IDENTITY:--}" EdgeSlide.app
 codesign --verify --strict EdgeSlide.app
